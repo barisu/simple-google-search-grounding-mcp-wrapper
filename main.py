@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import argparse
 import os
 from collections.abc import Iterable
-from typing import Annotated
+from dataclasses import dataclass
+from typing import Annotated, Literal
 
 from google import genai
 from google.genai import errors, types
@@ -11,6 +13,10 @@ from mcp.server.fastmcp.exceptions import ToolError
 from pydantic import BaseModel, Field
 
 DEFAULT_MODEL = "gemini-3.5-flash"
+DEFAULT_HTTP_HOST = "127.0.0.1"
+DEFAULT_HTTP_PORT = 8000
+DEFAULT_HTTP_PATH = "/mcp"
+Transport = Literal["stdio", "streamable-http"]
 
 
 class GroundingSource(BaseModel):
@@ -37,12 +43,12 @@ class GroundedWebSearchResult(BaseModel):
     )
 
 
-mcp = FastMCP(
-    "Gemini Web Grounding",
-    instructions="Use grounded_web_search to answer questions with Gemini web search grounding.",
-    json_response=True,
-    log_level="ERROR",
-)
+@dataclass(frozen=True)
+class ServerConfig:
+    transport: Transport = "stdio"
+    host: str = DEFAULT_HTTP_HOST
+    port: int = DEFAULT_HTTP_PORT
+    http_path: str = DEFAULT_HTTP_PATH
 
 
 def _resolve_api_key() -> str:
@@ -122,7 +128,6 @@ def _build_result(
     )
 
 
-@mcp.tool()
 def grounded_web_search(
     query: Annotated[
         str,
@@ -170,8 +175,73 @@ def grounded_web_search(
     return _build_result(response, model=model)
 
 
-def main() -> None:
-    mcp.run(transport="stdio")
+def _normalize_transport(transport: str) -> Transport:
+    if transport == "http":
+        return "streamable-http"
+    if transport in {"stdio", "streamable-http"}:
+        return transport
+
+    raise ValueError(f"Unsupported transport: {transport}")
+
+
+def _normalize_http_path(path: str) -> str:
+    normalized = path.strip() or DEFAULT_HTTP_PATH
+    return normalized if normalized.startswith("/") else f"/{normalized}"
+
+
+def parse_server_config(argv: list[str] | None = None) -> ServerConfig:
+    parser = argparse.ArgumentParser(
+        description="Run the Gemini web grounding MCP server over stdio or streamable HTTP."
+    )
+    parser.add_argument(
+        "--transport",
+        choices=("stdio", "http", "streamable-http"),
+        default=os.environ.get("MCP_TRANSPORT", "stdio"),
+        help="Server transport. Use 'stdio' for local MCP clients or 'http' for streamable HTTP.",
+    )
+    parser.add_argument(
+        "--host",
+        default=os.environ.get("MCP_HOST", DEFAULT_HTTP_HOST),
+        help="Host to bind in HTTP mode.",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=os.environ.get("MCP_PORT", str(DEFAULT_HTTP_PORT)),
+        help="Port to bind in HTTP mode.",
+    )
+    parser.add_argument(
+        "--http-path",
+        default=os.environ.get("MCP_HTTP_PATH", DEFAULT_HTTP_PATH),
+        help="Streamable HTTP endpoint path.",
+    )
+
+    args = parser.parse_args(argv)
+    return ServerConfig(
+        transport=_normalize_transport(args.transport),
+        host=args.host,
+        port=args.port,
+        http_path=_normalize_http_path(args.http_path),
+    )
+
+
+def create_server(config: ServerConfig) -> FastMCP:
+    server = FastMCP(
+        "Gemini Web Grounding",
+        instructions="Use grounded_web_search to answer questions with Gemini web search grounding.",
+        host=config.host,
+        port=config.port,
+        streamable_http_path=config.http_path,
+        json_response=True,
+        log_level="ERROR",
+    )
+    server.tool()(grounded_web_search)
+    return server
+
+
+def main(argv: list[str] | None = None) -> None:
+    config = parse_server_config(argv)
+    create_server(config).run(transport=config.transport)
 
 
 if __name__ == "__main__":

@@ -4,10 +4,19 @@ import os
 import unittest
 from unittest.mock import patch
 
+import anyio
 from google.genai import types
 from mcp.server.fastmcp.exceptions import ToolError
 
-from main import _build_result, _resolve_api_key
+from main import (
+    DEFAULT_HTTP_HOST,
+    DEFAULT_HTTP_PATH,
+    DEFAULT_HTTP_PORT,
+    _build_result,
+    _resolve_api_key,
+    create_server,
+    parse_server_config,
+)
 
 
 class ResolveApiKeyTests(unittest.TestCase):
@@ -88,6 +97,56 @@ class BuildResultTests(unittest.TestCase):
         self.assertFalse(result.grounded)
         self.assertEqual(result.search_queries, [])
         self.assertEqual(result.sources, [])
+
+
+class ServerConfigTests(unittest.TestCase):
+    def test_defaults_to_stdio(self) -> None:
+        with patch.dict(os.environ, {}, clear=True):
+            config = parse_server_config([])
+
+        self.assertEqual(config.transport, "stdio")
+        self.assertEqual(config.host, DEFAULT_HTTP_HOST)
+        self.assertEqual(config.port, DEFAULT_HTTP_PORT)
+        self.assertEqual(config.http_path, DEFAULT_HTTP_PATH)
+
+    def test_accepts_http_cli_arguments(self) -> None:
+        config = parse_server_config(
+            ["--transport", "http", "--host", "0.0.0.0", "--port", "9000", "--http-path", "grounded"]
+        )
+
+        self.assertEqual(config.transport, "streamable-http")
+        self.assertEqual(config.host, "0.0.0.0")
+        self.assertEqual(config.port, 9000)
+        self.assertEqual(config.http_path, "/grounded")
+
+    def test_reads_http_defaults_from_environment(self) -> None:
+        with patch.dict(
+            os.environ,
+            {
+                "MCP_TRANSPORT": "streamable-http",
+                "MCP_HOST": "0.0.0.0",
+                "MCP_PORT": "7000",
+                "MCP_HTTP_PATH": "/grounding",
+            },
+            clear=True,
+        ):
+            config = parse_server_config([])
+
+        self.assertEqual(config.transport, "streamable-http")
+        self.assertEqual(config.host, "0.0.0.0")
+        self.assertEqual(config.port, 7000)
+        self.assertEqual(config.http_path, "/grounding")
+
+    def test_create_server_registers_tool_and_http_settings(self) -> None:
+        server = create_server(parse_server_config(["--transport", "http", "--port", "8100"]))
+
+        async def list_tools() -> list[str]:
+            tools = await server.list_tools()
+            return [tool.name for tool in tools]
+
+        self.assertEqual(server.settings.port, 8100)
+        self.assertEqual(server.settings.streamable_http_path, DEFAULT_HTTP_PATH)
+        self.assertEqual(anyio.run(list_tools), ["grounded_web_search"])
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 # Gemini Web Grounding MCP Server
 
-Gemini の web search grounding を stdio で使える、最小構成の MCP サーバーです。
+Gemini の web search grounding を使える、最小構成の MCP サーバーです。stdio と streamable HTTP の両方に対応します。
 
 ## セットアップ
 
@@ -13,11 +13,33 @@ export GEMINI_API_KEY="your-api-key"
 
 ## 起動
 
+### stdio
+
 ```bash
 uv run python main.py
 ```
 
-このサーバーは stdio 専用です。HTTP/SSE は公開しません。
+既定の transport は stdio です。
+
+### HTTP
+
+```bash
+uv run python main.py --transport http --host 127.0.0.1 --port 8000 --http-path /mcp
+```
+
+HTTP モードでは `http://127.0.0.1:8000/mcp` で streamable HTTP endpoint を公開します。
+
+環境変数でも切り替えできます。
+
+```bash
+export MCP_TRANSPORT=http
+export MCP_HOST=127.0.0.1
+export MCP_PORT=8000
+export MCP_HTTP_PATH=/mcp
+uv run python main.py
+```
+
+認証は未実装なので、HTTP モードをそのまま外部公開しないでください。まずは localhost 用の MVP として使う前提です。
 
 ## 公開ツール
 
@@ -28,7 +50,7 @@ Gemini に web search grounding を有効化して問い合わせ、回答と抽
 入力:
 
 - `query` (required): 質問文
-- `model` (optional): 既定値は `gemini-2.5-flash`
+- `model` (optional): 既定値は `gemini-3.5-flash`
 - `system_instruction` (optional)
 - `temperature` (optional)
 - `max_output_tokens` (optional)
@@ -38,7 +60,7 @@ Gemini に web search grounding を有効化して問い合わせ、回答と抽
 ```json
 {
   "answer": "....",
-  "model": "gemini-2.5-flash",
+  "model": "gemini-3.5-flash",
   "grounded": true,
   "search_queries": ["..."],
   "sources": [
@@ -55,6 +77,8 @@ Gemini に web search grounding を有効化して問い合わせ、回答と抽
 `grounded` が `false` の場合、Gemini が検索を実行せず、通常回答のみ返した状態です。
 
 ## MCP 設定例
+
+### stdio
 
 ```json
 {
@@ -75,3 +99,7 @@ Gemini に web search grounding を有効化して問い合わせ、回答と抽
   }
 }
 ```
+
+### HTTP
+
+MCP クライアント側は `http://127.0.0.1:8000/mcp` を streamable HTTP endpoint として参照してください。
